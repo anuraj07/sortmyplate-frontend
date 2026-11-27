@@ -29,12 +29,18 @@ import kotlin.math.roundToInt
 fun TodayView(
     user: AuthResponse,
     panel: BiomarkerPanelRecord?,
-    group: GroupResponse?,
-    activeMemberIds: Set<String>,
+    groups: List<GroupResponse>,
+    selectedTodayGroupId: String?,
+    groupActiveMemberIds: Map<String, Set<String>>,
+    mealSlotQuotas: Map<String, SlotQuotaStatus>,
     selectedMealSlot: String,
+    selectedCuisine: String,
     isLoadingMeal: Boolean,
     currentMeal: NextMealResponse?,
+    onSelectTodayDiningGroup: (String?) -> Unit,
+    onToggleTodayGroupMember: (groupId: String, memberId: String) -> Unit,
     onSelectMealSlot: (String) -> Unit,
+    onSelectCuisine: (String) -> Unit,
     onGetNextMeal: () -> Unit,
     onNavigateSection: (AppSection) -> Unit,
     onOpenGuide: () -> Unit,
@@ -60,10 +66,15 @@ fun TodayView(
         else -> "$attentionCount Marker${if (attentionCount > 1) "s" else ""} Prioritized Today"
     }
 
-    val dinersChipLabel = when {
-        group != null && activeMemberIds.isNotEmpty() -> "${group.name} • ${activeMemberIds.size} eating"
-        group != null -> "${group.name} • 0 eating"
-        else -> "Solo Mode"
+    val activeTodayGroup = groups.firstOrNull { it.id == selectedTodayGroupId && it.isPlayable }
+    val activeMemberIds = activeTodayGroup?.let { grp ->
+        groupActiveMemberIds[grp.id] ?: grp.members.map { it.id }.toSet()
+    } ?: emptySet()
+
+    val dinersChipLabel = if (activeTodayGroup != null) {
+        "${activeTodayGroup.name} • ${activeMemberIds.size} eating"
+    } else {
+        "Solo Mode"
     }
 
     Column(
@@ -83,9 +94,17 @@ fun TodayView(
                         score = readinessScore,
                         deltaLabel = deltaLabel,
                         dinersChipLabel = dinersChipLabel,
+                        groups = groups,
+                        activeTodayGroup = activeTodayGroup,
+                        groupActiveMemberIds = groupActiveMemberIds,
+                        mealSlotQuotas = mealSlotQuotas,
                         selectedMealSlot = selectedMealSlot,
+                        selectedCuisine = selectedCuisine,
                         isLoadingMeal = isLoadingMeal,
+                        onSelectTodayDiningGroup = onSelectTodayDiningGroup,
+                        onToggleTodayGroupMember = onToggleTodayGroupMember,
                         onSelectMealSlot = onSelectMealSlot,
+                        onSelectCuisine = onSelectCuisine,
                         onGetNextMeal = onGetNextMeal,
                         onOpenGuide = onOpenGuide,
                         modifier = Modifier.weight(1.15f)
@@ -93,7 +112,8 @@ fun TodayView(
                     TodayBentoSideColumn(
                         obsCount = obsList.size,
                         attentionCount = attentionCount,
-                        group = group,
+                        groups = groups,
+                        activeTodayGroup = activeTodayGroup,
                         activeMemberCount = activeMemberIds.size,
                         subjectToken = user.subjectToken,
                         onNavigateSection = onNavigateSection,
@@ -110,16 +130,25 @@ fun TodayView(
                         score = readinessScore,
                         deltaLabel = deltaLabel,
                         dinersChipLabel = dinersChipLabel,
+                        groups = groups,
+                        activeTodayGroup = activeTodayGroup,
+                        groupActiveMemberIds = groupActiveMemberIds,
+                        mealSlotQuotas = mealSlotQuotas,
                         selectedMealSlot = selectedMealSlot,
+                        selectedCuisine = selectedCuisine,
                         isLoadingMeal = isLoadingMeal,
+                        onSelectTodayDiningGroup = onSelectTodayDiningGroup,
+                        onToggleTodayGroupMember = onToggleTodayGroupMember,
                         onSelectMealSlot = onSelectMealSlot,
+                        onSelectCuisine = onSelectCuisine,
                         onGetNextMeal = onGetNextMeal,
                         onOpenGuide = onOpenGuide
                     )
                     TodayBentoSideColumn(
                         obsCount = obsList.size,
                         attentionCount = attentionCount,
-                        group = group,
+                        groups = groups,
+                        activeTodayGroup = activeTodayGroup,
                         activeMemberCount = activeMemberIds.size,
                         subjectToken = user.subjectToken,
                         onNavigateSection = onNavigateSection
@@ -140,9 +169,17 @@ private fun HeroBioCard(
     score: Int,
     deltaLabel: String,
     dinersChipLabel: String,
+    groups: List<GroupResponse>,
+    activeTodayGroup: GroupResponse?,
+    groupActiveMemberIds: Map<String, Set<String>>,
+    mealSlotQuotas: Map<String, SlotQuotaStatus>,
     selectedMealSlot: String,
+    selectedCuisine: String,
     isLoadingMeal: Boolean,
+    onSelectTodayDiningGroup: (String?) -> Unit,
+    onToggleTodayGroupMember: (groupId: String, memberId: String) -> Unit,
     onSelectMealSlot: (String) -> Unit,
+    onSelectCuisine: (String) -> Unit,
     onGetNextMeal: () -> Unit,
     onOpenGuide: () -> Unit,
     modifier: Modifier = Modifier
@@ -340,6 +377,136 @@ private fun HeroBioCard(
                             }
                         }
 
+                        // Upfront Dining Group Selector (Solo vs Any Active Group)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "WHO'S EATING?",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.7.sp,
+                                color = Color(0xFFBBDAC4)
+                            )
+                            Text(
+                                text = when {
+                                    activeTodayGroup != null -> "Tap members (min 2)"
+                                    groups.isEmpty() -> "Solo ready"
+                                    groups.any { it.isPlayable } -> "Solo or pick circle"
+                                    else -> "Pending circle needs 2+"
+                                },
+                                fontSize = 10.5.sp,
+                                color = Color(0xFFD2E8D8).copy(alpha = 0.82f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val soloActive = activeTodayGroup == null
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (soloActive) Color.White else Color(0x660F1B14),
+                                border = CardDefaults.outlinedCardBorder().copy(
+                                    brush = androidx.compose.ui.graphics.SolidColor(
+                                        if (soloActive) Color.White else Color.White.copy(alpha = 0.2f)
+                                    )
+                                ),
+                                modifier = Modifier.clickable { onSelectTodayDiningGroup(null) }
+                            ) {
+                                Text(
+                                    text = "👤 Solo Mode",
+                                    fontSize = 11.sp,
+                                    fontWeight = if (soloActive) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (soloActive) ForestHeroDeep else Color(0xFFE8F5EB),
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                )
+                            }
+
+                            groups.forEach { grp ->
+                                val playable = grp.isPlayable
+                                val selected = playable && activeTodayGroup?.id == grp.id
+                                val selCount = (groupActiveMemberIds[grp.id] ?: grp.members.map { it.id }.toSet())
+                                    .count { id -> grp.members.any { it.id == id } }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (selected) Color.White else Color(0x660F1B14),
+                                    border = CardDefaults.outlinedCardBorder().copy(
+                                        brush = androidx.compose.ui.graphics.SolidColor(
+                                            when {
+                                                selected -> Color.White
+                                                playable -> Color.White.copy(alpha = 0.24f)
+                                                else -> Color(0xFFF3B462).copy(alpha = 0.45f)
+                                            }
+                                        )
+                                    ),
+                                    modifier = Modifier.clickable { onSelectTodayDiningGroup(grp.id) }
+                                ) {
+                                    Text(
+                                        text = if (playable) {
+                                            "👥 ${grp.name} ($selCount/${grp.members.size})"
+                                        } else {
+                                            "⏳ ${grp.name} (${grp.members.size}/2+)"
+                                        },
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = when {
+                                            selected -> ForestHeroDeep
+                                            playable -> Color(0xFFE8F5EB)
+                                            else -> Color(0xFFE8F5EB).copy(alpha = 0.72f)
+                                        },
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (activeTodayGroup != null) {
+                            val selectedIds = groupActiveMemberIds[activeTodayGroup.id]
+                                ?: activeTodayGroup.members.map { it.id }.toSet()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                activeTodayGroup.members.forEach { member ->
+                                    val isYou = member.id == user.userId
+                                    val firstWord = if (isYou) {
+                                        "You"
+                                    } else {
+                                        member.fullName.trim().split(" ").firstOrNull().orEmpty().ifBlank { "Member" }
+                                    }
+                                    val included = selectedIds.contains(member.id)
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = if (included) Color(0x3D49C983) else Color(0x610F1B14),
+                                        border = CardDefaults.outlinedCardBorder().copy(
+                                            brush = androidx.compose.ui.graphics.SolidColor(
+                                                if (included) Color(0xAD49C983) else Color.White.copy(alpha = 0.22f)
+                                            )
+                                        ),
+                                        modifier = Modifier.clickable {
+                                            onToggleTodayGroupMember(activeTodayGroup.id, member.id)
+                                        }
+                                    ) {
+                                        Text(
+                                            text = if (included) "✓ $firstWord" else firstWord,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFFE9FAEF),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -354,6 +521,9 @@ private fun HeroBioCard(
                             )
                             slots.forEach { (slotKey, label) ->
                                 val active = selectedMealSlot == slotKey
+                                val quota = mealSlotQuotas[slotKey]
+                                    ?: SlotQuotaStatus(slotKey, MAX_DAILY_MEALS_PER_SLOT, 0, MAX_DAILY_MEALS_PER_SLOT, false)
+                                val exhausted = quota.remaining <= 0
                                 Surface(
                                     shape = RoundedCornerShape(50),
                                     color = if (active) Color.White else Color(0x660F1B14),
@@ -364,24 +534,106 @@ private fun HeroBioCard(
                                     ),
                                     modifier = Modifier.clickable { onSelectMealSlot(slotKey) }
                                 ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (active) ForestHeroDeep else Color(0xFFE8F5EB)
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = when {
+                                                exhausted && active -> Color(0x24E14E3A)
+                                                exhausted -> Color(0x38E14E3A)
+                                                active -> SageSurface
+                                                else -> Color.White.copy(alpha = 0.16f)
+                                            }
+                                        ) {
+                                            Text(
+                                                text = "${quota.remaining}/${quota.limit}",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = when {
+                                                    exhausted && active -> Color(0xFFAA2514)
+                                                    exhausted -> Color(0xFFFFB8AE)
+                                                    active -> ForestHeroDeep
+                                                    else -> Color(0xFFF0FAF3)
+                                                },
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "PREFERRED CUISINE",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.7.sp,
+                            color = Color(0xFFBBDAC4)
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SUPPORTED_CUISINE_OPTIONS.forEach { (cuisineKey, label) ->
+                                val active = selectedCuisine.equals(cuisineKey, ignoreCase = true)
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (active) Color.White else Color(0x660F1B14),
+                                    border = CardDefaults.outlinedCardBorder().copy(
+                                        brush = androidx.compose.ui.graphics.SolidColor(
+                                            if (active) Color.White else Color.White.copy(alpha = 0.2f)
+                                        )
+                                    ),
+                                    modifier = Modifier.clickable { onSelectCuisine(cuisineKey) }
+                                ) {
                                     Text(
                                         text = label,
-                                        fontSize = 11.5.sp,
+                                        fontSize = 11.sp,
                                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                         color = if (active) ForestHeroDeep else Color(0xFFE8F5EB),
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
                                     )
                                 }
                             }
                         }
 
+                        val activeSlotQuota = mealSlotQuotas[selectedMealSlot]
+                            ?: SlotQuotaStatus(selectedMealSlot, MAX_DAILY_MEALS_PER_SLOT, 0, MAX_DAILY_MEALS_PER_SLOT, false)
+                        val slotTitle = selectedMealSlot.lowercase().replaceFirstChar { it.uppercase() }
+                        val slotExhausted = activeSlotQuota.remaining <= 0
+
+                        Text(
+                            text = if (slotExhausted) {
+                                "Daily limit reached (3/3 used) for $slotTitle today — choose another meal slot or return tomorrow."
+                            } else {
+                                "${activeSlotQuota.remaining} of ${activeSlotQuota.limit} $slotTitle recommendations left today"
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (slotExhausted) Color(0xFFFFB8AE) else Color(0xFFD2E8D8)
+                        )
+
                         Button(
                             onClick = onGetNextMeal,
-                            enabled = !isLoadingMeal,
+                            enabled = !isLoadingMeal && !slotExhausted,
                             shape = RoundedCornerShape(50),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color(0xFFD6F0DC),
-                                contentColor = ForestHeroDeep
+                                contentColor = ForestHeroDeep,
+                                disabledContainerColor = Color(0xFFD6F0DC).copy(alpha = 0.55f),
+                                disabledContentColor = ForestHeroDeep.copy(alpha = 0.65f)
                             ),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             modifier = Modifier.fillMaxWidth()
@@ -428,12 +680,25 @@ private fun HeroBioCard(
 private fun TodayBentoSideColumn(
     obsCount: Int,
     attentionCount: Int,
-    group: GroupResponse?,
+    groups: List<GroupResponse>,
+    activeTodayGroup: GroupResponse?,
     activeMemberCount: Int,
     subjectToken: String,
     onNavigateSection: (AppSection) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val circleTitle = when {
+        activeTodayGroup != null -> activeTodayGroup.name
+        groups.isEmpty() -> "Solo Mode"
+        else -> "${groups.size} Circle${if (groups.size > 1) "s" else ""}"
+    }
+    val circleSubtitle = when {
+        activeTodayGroup != null -> "$activeMemberCount/${activeTodayGroup.members.size} dining"
+        groups.isEmpty() -> "Create or join 2+ circle"
+        groups.any { it.isPlayable } -> "${groups.count { it.isPlayable }} ready • Solo active"
+        else -> "Pending circle needs 2+"
+    }
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -454,8 +719,8 @@ private fun TodayBentoSideColumn(
             )
             ShortcutBentoTile(
                 kicker = "Shared Cooking",
-                title = group?.name ?: "Solo Mode",
-                subtitle = if (group != null) "$activeMemberCount/${group.members.size} dining" else "Create or join circle",
+                title = circleTitle,
+                subtitle = circleSubtitle,
                 pillLabel = "Manage →",
                 topColor = AmberBentoTop,
                 bottomColor = AmberBentoBottom,

@@ -1,17 +1,20 @@
-# SortMyPlate KMP (Kotlin Multiplatform Client)
+# SortMyPlate KMP (Unified Multiplatform Frontend)
 
-> **Cross-Platform Compose Multiplatform Frontend for Android, iOS, and Web (Wasm)**
+> **Single Source of Truth Frontend for Web (Wasm), Android, and iOS**
 
-This project provides a single unified Kotlin codebase delivering native performance and 100% shared UI/logic across **Android**, **iOS**, and **Web (Wasm-JS)** connected to the live cloud backend at **`https://j6tgemptpq36.ramnaymcloud.com`**.
+This codebase provides the **sole unified frontend** for SortMyPlate across **Web (Wasm-JS Compose Multiplatform)**, **Android (Jetpack Compose)**, and **iOS (ComposeUIViewController + SwiftUI)**.
+No separate or duplicate frontend code is maintained in the backend.
+
+All platforms share 100% of the UI design, state management (`MainViewModel`), business rules (AES-256 vault, upfront dining selectors, multi-household management, 3 daily attempts per slot quota, lab PDF extraction), and connect directly to the live cloud backend at **`https://j6tgemptpq36.ramnaymcloud.com`** or local dev servers via dynamic discovery (`GET /bootstrap`).
 
 ---
 
 ## Dynamic Endpoint Discovery Architecture
 
 Frontends **do not hardcode API endpoint routes**. Instead:
-1. On startup, `MainViewModel.bootstrapSession()` calls **`GET https://j6tgemptpq36.ramnaymcloud.com/bootstrap`**.
+1. On startup, `MainViewModel.bootstrapSession()` calls **`GET /bootstrap`**.
 2. `SortMyPlateApi` stores the returned `base_url` and `endpoints` registry in session memory.
-3. All subsequent calls — Google Sign-In (`auth_google`), biomarkers (`biomarkers_latest`, `biomarkers_record`), groups (`groups_my`, `groups_create`, `groups_join`, `groups_leave`), LLM health (`llm_status`), and meal generation (`meals_next`) — resolve dynamically from the discovered session registry.
+3. All subsequent calls — Google Sign-In (`auth_google`), biomarkers (`biomarkers_latest`, `biomarkers_record`, `biomarkers_upload_pdf`), groups (`groups_my`, `groups_create`, `groups_join`, `groups_leave`), LLM health (`llm_status`), account reset (`auth_reset`), and meal generation (`meals_next`, `meals_quota`) — resolve dynamically from the discovered session registry.
 
 ---
 

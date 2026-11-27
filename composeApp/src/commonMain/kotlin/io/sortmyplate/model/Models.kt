@@ -3,6 +3,21 @@ package io.sortmyplate.model
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+val SUPPORTED_CUISINE_OPTIONS = listOf(
+    "any" to "✨ Any",
+    "indian" to "🍛 Indian",
+    "mediterranean" to "🫒 Mediterranean",
+    "asian" to "🥢 Asian",
+    "mexican" to "🥑 Mexican",
+    "american" to "🥗 American"
+)
+
+fun formatCuisineLabel(cuisine: String): String {
+    val normalized = cuisine.trim().lowercase().ifBlank { "any" }
+    return SUPPORTED_CUISINE_OPTIONS.firstOrNull { it.first == normalized }?.second
+        ?: normalized.replace("_", " ").replaceFirstChar { it.uppercase() }
+}
+
 @Serializable
 data class BootstrapResponse(
     val service: String = "SortMyPlate",
@@ -36,7 +51,8 @@ data class AuthResponse(
     @SerialName("picture_url") val pictureUrl: String? = null,
     @SerialName("subject_token") val subjectToken: String = "",
     val allergies: List<String> = emptyList(),
-    @SerialName("diet_preference") val dietPreference: String = "omnivore"
+    @SerialName("diet_preference") val dietPreference: String = "omnivore",
+    @SerialName("preferred_cuisine") val preferredCuisine: String = "any"
 )
 
 @Serializable
@@ -47,7 +63,8 @@ data class GoogleAuthRequest(
     val name: String? = null,
     val picture: String? = null,
     val allergies: List<String>? = null,
-    @SerialName("diet_preference") val dietPreference: String? = null
+    @SerialName("diet_preference") val dietPreference: String? = null,
+    @SerialName("preferred_cuisine") val preferredCuisine: String? = null
 )
 
 @Serializable
@@ -74,7 +91,8 @@ data class OAuthSessionPollResponse(
 data class ProfileUpdateRequest(
     @SerialName("full_name") val fullName: String? = null,
     val allergies: List<String>? = null,
-    @SerialName("diet_preference") val dietPreference: String? = null
+    @SerialName("diet_preference") val dietPreference: String? = null,
+    @SerialName("preferred_cuisine") val preferredCuisine: String? = null
 )
 
 @Serializable
@@ -136,7 +154,8 @@ data class GroupMember(
     val email: String,
     @SerialName("picture_url") val pictureUrl: String? = null,
     val allergies: List<String> = emptyList(),
-    @SerialName("diet_preference") val dietPreference: String = "omnivore"
+    @SerialName("diet_preference") val dietPreference: String = "omnivore",
+    @SerialName("preferred_cuisine") val preferredCuisine: String = "any"
 )
 
 @Serializable
@@ -145,7 +164,44 @@ data class GroupResponse(
     val name: String,
     @SerialName("invite_code") val inviteCode: String,
     @SerialName("owner_id") val ownerId: String,
-    val members: List<GroupMember> = emptyList()
+    val members: List<GroupMember> = emptyList(),
+    @SerialName("member_count") val memberCount: Int = 0,
+    @SerialName("is_active") val isActive: Boolean = false
+) {
+    val isPlayable: Boolean get() = isActive || members.size >= 2
+}
+
+@Serializable
+data class LeaveGroupResponse(
+    val message: String = "Left group.",
+    @SerialName("group_id") val groupId: String = "",
+    val dissolved: Boolean = false,
+    @SerialName("remaining_members") val remainingMembers: Int = 0
+)
+
+const val MAX_DAILY_MEALS_PER_SLOT = 3
+
+@Serializable
+data class SlotQuotaStatus(
+    @SerialName("meal_slot") val mealSlot: String,
+    val limit: Int = MAX_DAILY_MEALS_PER_SLOT,
+    val used: Int = 0,
+    val remaining: Int = MAX_DAILY_MEALS_PER_SLOT,
+    val exhausted: Boolean = false
+)
+
+@Serializable
+data class MealQuotaResponse(
+    val date: String = "",
+    @SerialName("daily_limit_per_slot") val dailyLimitPerSlot: Int = MAX_DAILY_MEALS_PER_SLOT,
+    val slots: Map<String, SlotQuotaStatus> = emptyMap()
+)
+
+fun defaultSlotQuotas(): Map<String, SlotQuotaStatus> = mapOf(
+    "BREAKFAST" to SlotQuotaStatus("BREAKFAST", MAX_DAILY_MEALS_PER_SLOT, 0, MAX_DAILY_MEALS_PER_SLOT, false),
+    "LUNCH" to SlotQuotaStatus("LUNCH", MAX_DAILY_MEALS_PER_SLOT, 0, MAX_DAILY_MEALS_PER_SLOT, false),
+    "DINNER" to SlotQuotaStatus("DINNER", MAX_DAILY_MEALS_PER_SLOT, 0, MAX_DAILY_MEALS_PER_SLOT, false),
+    "SNACK" to SlotQuotaStatus("SNACK", MAX_DAILY_MEALS_PER_SLOT, 0, MAX_DAILY_MEALS_PER_SLOT, false)
 )
 
 @Serializable
@@ -162,6 +218,7 @@ data class NextMealRequest(
     @SerialName("group_id") val groupId: String? = null,
     @SerialName("active_member_ids") val activeMemberIds: List<String>? = null,
     @SerialName("meal_slot") val mealSlot: String = "DINNER",
+    val cuisine: String? = null,
     @SerialName("max_prep_time_minutes") val maxPrepTimeMinutes: Int = 35,
     @SerialName("dining_mode") val diningMode: String = "HOME_COOKING"
 )
@@ -181,6 +238,8 @@ data class NextMealResponse(
     @SerialName("meal_id") val mealId: String,
     val title: String,
     val description: String,
+    val cuisine: String = "mediterranean",
+    @SerialName("preferred_cuisine") val preferredCuisine: String = "any",
     @SerialName("meal_slot") val mealSlot: String,
     @SerialName("prep_time_minutes") val prepTimeMinutes: Int,
     @SerialName("participating_members") val participatingMembers: List<String>,
@@ -190,5 +249,6 @@ data class NextMealResponse(
     @SerialName("prep_instructions") val prepInstructions: List<String> = emptyList(),
     @SerialName("member_customizations") val memberCustomizations: List<IndividualClinicalRationale> = emptyList(),
     @SerialName("overall_consensus_reasoning") val overallConsensusReasoning: String,
-    @SerialName("llm_provider_used") val llmProviderUsed: String
+    @SerialName("llm_provider_used") val llmProviderUsed: String,
+    @SerialName("slot_quotas") val slotQuotas: Map<String, SlotQuotaStatus>? = null
 )

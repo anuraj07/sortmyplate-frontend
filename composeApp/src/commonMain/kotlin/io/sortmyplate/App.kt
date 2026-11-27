@@ -171,12 +171,20 @@ fun App(viewModel: MainViewModel = remember { MainViewModel() }) {
                                     TodayView(
                                         user = currentUser,
                                         panel = uiState.biomarkers,
-                                        group = uiState.group,
-                                        activeMemberIds = uiState.activeMemberIds,
+                                        groups = uiState.groups,
+                                        selectedTodayGroupId = uiState.selectedTodayGroupId,
+                                        groupActiveMemberIds = uiState.groupActiveMemberIds,
+                                        mealSlotQuotas = uiState.mealSlotQuotas,
                                         selectedMealSlot = uiState.selectedMealSlot,
+                                        selectedCuisine = uiState.selectedCuisine,
                                         isLoadingMeal = uiState.isLoadingMeal,
                                         currentMeal = uiState.currentMeal,
+                                        onSelectTodayDiningGroup = { groupId -> viewModel.selectTodayDiningGroup(groupId) },
+                                        onToggleTodayGroupMember = { groupId, memberId ->
+                                            viewModel.toggleGroupMember(groupId, memberId)
+                                        },
                                         onSelectMealSlot = { slot -> viewModel.setMealSlot(slot) },
+                                        onSelectCuisine = { cuisine -> viewModel.setCuisine(cuisine) },
                                         onGetNextMeal = { viewModel.getNextMeal() },
                                         onNavigateSection = { section -> viewModel.selectSection(section) },
                                         onOpenGuide = { viewModel.setShowGuideModal(true) }
@@ -201,24 +209,30 @@ fun App(viewModel: MainViewModel = remember { MainViewModel() }) {
                                 AppSection.CIRCLE -> {
                                     HouseholdView(
                                         user = currentUser,
-                                        group = uiState.group,
-                                        activeMemberIds = uiState.activeMemberIds,
-                                        onToggleMember = { id -> viewModel.toggleMember(id) },
+                                        groups = uiState.groups,
+                                        selectedCircleGroupId = uiState.selectedCircleGroupId,
+                                        groupActiveMemberIds = uiState.groupActiveMemberIds,
+                                        onSelectCircleGroup = { groupId -> viewModel.selectCircleGroup(groupId) },
+                                        onToggleGroupMember = { groupId, memberId ->
+                                            viewModel.toggleGroupMember(groupId, memberId)
+                                        },
                                         onCreateGroup = { name -> viewModel.createGroup(name) },
                                         onJoinGroup = { code -> viewModel.joinGroup(code) },
-                                        onLeaveGroup = { viewModel.leaveGroup() },
+                                        onLeaveGroup = { groupId -> viewModel.leaveGroup(groupId) },
                                         isManagingGroup = uiState.isManagingGroup,
                                         isUpdatingProfile = uiState.isUpdatingProfile,
+                                        isResettingAccount = uiState.isResettingAccount,
                                         discoveredBaseUrl = uiState.discoveredBaseUrl,
                                         discoveredEndpointCount = uiState.discoveredEndpointCount,
                                         networkTxCount = networkTransactions.size,
                                         hasNetworkErrors = hasNetworkErrors,
-                                        onUpdateProfile = { allergiesRaw, dietPref ->
-                                            viewModel.updateProfileSafeguards(allergiesRaw, dietPref)
+                                        onUpdateProfile = { allergiesRaw, dietPref, preferredCuisine ->
+                                            viewModel.updateProfileSafeguards(allergiesRaw, dietPref, preferredCuisine)
                                         },
                                         onOpenGuide = { viewModel.setShowGuideModal(true) },
                                         onReplayOnboarding = { viewModel.replayOnboarding() },
                                         onOpenNetworkInspector = { showNetworkInspector = true },
+                                        onResetAccount = { viewModel.resetAccount() },
                                         onSignOut = { viewModel.signOut() }
                                     )
                                 }

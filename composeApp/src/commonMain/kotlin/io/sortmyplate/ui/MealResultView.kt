@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.sortmyplate.model.IndividualClinicalRationale
 import io.sortmyplate.model.NextMealResponse
+import io.sortmyplate.model.formatCuisineLabel
 import io.sortmyplate.theme.*
 
 @Composable
@@ -76,17 +77,34 @@ fun MealResultView(
                     )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = SageSurface
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = "⏱️ ${meal.prepTimeMinutes}m",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = ForestHeroDeep,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = EmeraldPrimary.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = formatCuisineLabel(meal.cuisine),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ForestHeroMid,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = SageSurface
+                    ) {
+                        Text(
+                            text = "⏱️ ${meal.prepTimeMinutes}m",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ForestHeroDeep,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
 

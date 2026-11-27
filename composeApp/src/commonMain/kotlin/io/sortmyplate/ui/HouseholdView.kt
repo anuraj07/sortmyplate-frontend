@@ -17,30 +17,37 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import io.sortmyplate.model.AuthResponse
 import io.sortmyplate.model.GroupResponse
+import io.sortmyplate.model.SUPPORTED_CUISINE_OPTIONS
 import io.sortmyplate.network.isDebugBuild
 import io.sortmyplate.theme.*
 
 @Composable
 fun HouseholdView(
     user: AuthResponse,
-    group: GroupResponse?,
-    activeMemberIds: Set<String>,
-    onToggleMember: (String) -> Unit,
+    groups: List<GroupResponse>,
+    selectedCircleGroupId: String?,
+    groupActiveMemberIds: Map<String, Set<String>>,
+    onSelectCircleGroup: (String) -> Unit,
+    onToggleGroupMember: (groupId: String, memberId: String) -> Unit,
     onCreateGroup: (String) -> Unit,
     onJoinGroup: (String) -> Unit,
-    onLeaveGroup: () -> Unit,
+    onLeaveGroup: (String) -> Unit,
     isManagingGroup: Boolean,
     isUpdatingProfile: Boolean,
+    isResettingAccount: Boolean,
     discoveredBaseUrl: String,
     discoveredEndpointCount: Int,
     networkTxCount: Int,
     hasNetworkErrors: Boolean,
-    onUpdateProfile: (allergiesRaw: String, dietPreference: String) -> Unit,
+    onUpdateProfile: (allergiesRaw: String, dietPreference: String, preferredCuisine: String) -> Unit,
     onOpenGuide: () -> Unit,
     onReplayOnboarding: () -> Unit,
     onOpenNetworkInspector: () -> Unit,
+    onResetAccount: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -57,11 +64,13 @@ fun HouseholdView(
                     verticalAlignment = Alignment.Top
                 ) {
                     CircleCard(
-                        group = group,
-                        activeMemberIds = activeMemberIds,
+                        groups = groups,
+                        selectedCircleGroupId = selectedCircleGroupId,
+                        groupActiveMemberIds = groupActiveMemberIds,
                         currentUserId = user.userId,
                         isManagingGroup = isManagingGroup,
-                        onToggleMember = onToggleMember,
+                        onSelectCircleGroup = onSelectCircleGroup,
+                        onToggleGroupMember = onToggleGroupMember,
                         onCreateGroup = onCreateGroup,
                         onJoinGroup = onJoinGroup,
                         onLeaveGroup = onLeaveGroup,
@@ -78,6 +87,7 @@ fun HouseholdView(
                         )
                         VaultSessionCard(
                             user = user,
+                            isResettingAccount = isResettingAccount,
                             discoveredBaseUrl = discoveredBaseUrl,
                             discoveredEndpointCount = discoveredEndpointCount,
                             networkTxCount = networkTxCount,
@@ -85,6 +95,7 @@ fun HouseholdView(
                             onOpenGuide = onOpenGuide,
                             onReplayOnboarding = onReplayOnboarding,
                             onOpenNetworkInspector = onOpenNetworkInspector,
+                            onResetAccount = onResetAccount,
                             onSignOut = onSignOut
                         )
                     }
@@ -95,11 +106,13 @@ fun HouseholdView(
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     CircleCard(
-                        group = group,
-                        activeMemberIds = activeMemberIds,
+                        groups = groups,
+                        selectedCircleGroupId = selectedCircleGroupId,
+                        groupActiveMemberIds = groupActiveMemberIds,
                         currentUserId = user.userId,
                         isManagingGroup = isManagingGroup,
-                        onToggleMember = onToggleMember,
+                        onSelectCircleGroup = onSelectCircleGroup,
+                        onToggleGroupMember = onToggleGroupMember,
                         onCreateGroup = onCreateGroup,
                         onJoinGroup = onJoinGroup,
                         onLeaveGroup = onLeaveGroup
@@ -111,6 +124,7 @@ fun HouseholdView(
                     )
                     VaultSessionCard(
                         user = user,
+                        isResettingAccount = isResettingAccount,
                         discoveredBaseUrl = discoveredBaseUrl,
                         discoveredEndpointCount = discoveredEndpointCount,
                         networkTxCount = networkTxCount,
@@ -118,6 +132,7 @@ fun HouseholdView(
                         onOpenGuide = onOpenGuide,
                         onReplayOnboarding = onReplayOnboarding,
                         onOpenNetworkInspector = onOpenNetworkInspector,
+                        onResetAccount = onResetAccount,
                         onSignOut = onSignOut
                     )
                 }
@@ -128,18 +143,24 @@ fun HouseholdView(
 
 @Composable
 private fun CircleCard(
-    group: GroupResponse?,
-    activeMemberIds: Set<String>,
+    groups: List<GroupResponse>,
+    selectedCircleGroupId: String?,
+    groupActiveMemberIds: Map<String, Set<String>>,
     currentUserId: String,
     isManagingGroup: Boolean,
-    onToggleMember: (String) -> Unit,
+    onSelectCircleGroup: (String) -> Unit,
+    onToggleGroupMember: (groupId: String, memberId: String) -> Unit,
     onCreateGroup: (String) -> Unit,
     onJoinGroup: (String) -> Unit,
-    onLeaveGroup: () -> Unit,
+    onLeaveGroup: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var newGroupName by remember { mutableStateOf("") }
     var joinInviteCode by remember { mutableStateOf("") }
+    val activeCircle = groups.firstOrNull { it.id == selectedCircleGroupId } ?: groups.firstOrNull()
+    val activeMemberIds = activeCircle?.let { grp ->
+        groupActiveMemberIds[grp.id] ?: grp.members.map { it.id }.toSet()
+    } ?: emptySet()
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -157,21 +178,25 @@ private fun CircleCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "SHARED DINING",
+                        text = if (groups.isNotEmpty()) {
+                            "SHARED DINING • ${groups.size} CIRCLE${if (groups.size == 1) "" else "S"}"
+                        } else {
+                            "SHARED DINING"
+                        },
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = EmeraldPrimary,
                         letterSpacing = 0.8.sp
                     )
                     Text(
-                        text = group?.name ?: "Household / Flat Circle",
+                        text = activeCircle?.name ?: "Household / Flat Circles",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = TextPrimary
                     )
                 }
 
-                if (group != null) {
+                if (activeCircle != null) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -181,7 +206,7 @@ private fun CircleCard(
                             color = SageSurface
                         ) {
                             Text(
-                                text = "Code: ${group.inviteCode}",
+                                text = "Code: ${activeCircle.inviteCode}",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = ForestHeroMid,
@@ -189,7 +214,7 @@ private fun CircleCard(
                             )
                         }
                         TextButton(
-                            onClick = onLeaveGroup,
+                            onClick = { onLeaveGroup(activeCircle.id) },
                             enabled = !isManagingGroup,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                         ) {
@@ -260,10 +285,91 @@ private fun CircleCard(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            if (groups.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    groups.forEach { grp ->
+                        val selected = grp.id == activeCircle?.id
+                        val playable = grp.isPlayable
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (selected) ForestHeroDeep else CreamSurface,
+                            border = CardDefaults.outlinedCardBorder().copy(
+                                brush = androidx.compose.ui.graphics.SolidColor(
+                                    if (selected) ForestHeroDeep else CardBorder
+                                )
+                            ),
+                            modifier = Modifier.clickable { onSelectCircleGroup(grp.id) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = grp.name,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) Color.White else TextSecondary
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = when {
+                                        playable && selected -> Color.White.copy(alpha = 0.18f)
+                                        playable -> EmeraldPrimary.copy(alpha = 0.14f)
+                                        selected -> Color(0x59E2911D)
+                                        else -> Color(0x2EE2911D)
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (playable) "${grp.members.size} Active" else "1/2+ Pending",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = when {
+                                            playable && selected -> Color(0xFFE9FAEF)
+                                            playable -> Color(0xFF166037)
+                                            selected -> Color(0xFFFFE3B8)
+                                            else -> Color(0xFF8F5305)
+                                        },
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            if (activeCircle != null && !activeCircle.isPlayable) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0x1AE2911D),
+                    border = CardDefaults.outlinedCardBorder().copy(
+                        brush = androidx.compose.ui.graphics.SolidColor(Color(0x52E2911D))
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "⏳ Pending circle (1 member): A person cannot be alone in a group. Share invite code ${activeCircle.inviteCode} so a 2nd person can join before planning group meals.",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFF7C4704),
+                        lineHeight = 17.sp,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
 
             Text(
-                text = "Check who is eating tonight — recommendations balance everyone's markers & allergies automatically:",
+                text = "Check who is eating together (at least 2 members per active circle) — pick Solo Mode or any active circle upfront on Today:",
                 fontSize = 12.sp,
                 color = TextSecondary,
                 lineHeight = 17.sp
@@ -271,7 +377,7 @@ private fun CircleCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            if (group == null || group.members.isEmpty()) {
+            if (activeCircle == null || activeCircle.members.isEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = CreamSurface,
@@ -288,8 +394,9 @@ private fun CircleCard(
                     )
                 }
             } else {
+                val circlePlayable = activeCircle.isPlayable
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    group.members.forEach { member ->
+                    activeCircle.members.forEach { member ->
                         val isChecked = activeMemberIds.contains(member.id)
                         val isYou = member.id == currentUserId
 
@@ -303,7 +410,9 @@ private fun CircleCard(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onToggleMember(member.id) }
+                                .clickable(enabled = circlePlayable) {
+                                    onToggleGroupMember(activeCircle.id, member.id)
+                                }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -368,7 +477,10 @@ private fun CircleCard(
 
                                 Checkbox(
                                     checked = isChecked,
-                                    onCheckedChange = { onToggleMember(member.id) },
+                                    enabled = circlePlayable,
+                                    onCheckedChange = {
+                                        onToggleGroupMember(activeCircle.id, member.id)
+                                    },
                                     colors = CheckboxDefaults.colors(
                                         checkedColor = ForestHeroDeep,
                                         checkmarkColor = Color.White
@@ -387,10 +499,17 @@ private fun CircleCard(
 private fun ProfileSafeguardsCard(
     user: AuthResponse,
     isUpdatingProfile: Boolean,
-    onUpdateProfile: (allergiesRaw: String, dietPreference: String) -> Unit
+    onUpdateProfile: (allergiesRaw: String, dietPreference: String, preferredCuisine: String) -> Unit
 ) {
-    var dietPreference by remember(user.dietPreference) { mutableStateOf(user.dietPreference.ifBlank { "omnivore" }) }
-    var allergiesText by remember(user.allergies) { mutableStateOf(user.allergies.joinToString(", ")) }
+    var dietPreference by remember(user.subjectToken, user.dietPreference) {
+        mutableStateOf(user.dietPreference.ifBlank { "omnivore" })
+    }
+    var preferredCuisine by remember(user.subjectToken, user.preferredCuisine) {
+        mutableStateOf(user.preferredCuisine.ifBlank { "any" }.lowercase())
+    }
+    var allergiesText by remember(user.subjectToken, user.allergies) {
+        mutableStateOf(user.allergies.joinToString(", "))
+    }
     val dietOptions = listOf(
         "omnivore" to "Omnivore",
         "pescatarian" to "Pescatarian",
@@ -485,6 +604,47 @@ private fun ProfileSafeguardsCard(
                 }
             }
 
+            Text(
+                text = "PREFERRED CUISINE",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = TextMuted,
+                letterSpacing = 0.8.sp
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SUPPORTED_CUISINE_OPTIONS.forEach { (cuisineKey, label) ->
+                    val selected = preferredCuisine.equals(cuisineKey, ignoreCase = true)
+                    FilterChip(
+                        selected = selected,
+                        onClick = { preferredCuisine = cuisineKey },
+                        label = {
+                            Text(
+                                text = label,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ForestHeroDeep,
+                            selectedLabelColor = Color.White,
+                            containerColor = CreamSurface,
+                            labelColor = TextSecondary
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = if (selected) ForestHeroDeep else CardBorder
+                        )
+                    )
+                }
+            }
+
             OutlinedTextField(
                 value = allergiesText,
                 onValueChange = { allergiesText = it },
@@ -496,7 +656,7 @@ private fun ProfileSafeguardsCard(
             )
 
             Button(
-                onClick = { onUpdateProfile(allergiesText, dietPreference) },
+                onClick = { onUpdateProfile(allergiesText, dietPreference, preferredCuisine) },
                 enabled = !isUpdatingProfile,
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
@@ -518,6 +678,7 @@ private fun ProfileSafeguardsCard(
 @Composable
 private fun VaultSessionCard(
     user: AuthResponse,
+    isResettingAccount: Boolean,
     discoveredBaseUrl: String,
     discoveredEndpointCount: Int,
     networkTxCount: Int,
@@ -525,9 +686,21 @@ private fun VaultSessionCard(
     onOpenGuide: () -> Unit,
     onReplayOnboarding: () -> Unit,
     onOpenNetworkInspector: () -> Unit,
+    onResetAccount: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val showDebugNetwork = isDebugBuild()
+    var showResetConfirmDialog by remember { mutableStateOf(false) }
+
+    if (showResetConfirmDialog) {
+        ResetAccountConfirmationDialog(
+            onConfirm = {
+                showResetConfirmDialog = false
+                onResetAccount()
+            },
+            onDismiss = { showResetConfirmDialog = false }
+        )
+    }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -612,11 +785,134 @@ private fun VaultSessionCard(
                 }
             }
 
+            OutlinedButton(
+                onClick = { showResetConfirmDialog = true },
+                enabled = !isResettingAccount,
+                shape = RoundedCornerShape(50),
+                border = CardDefaults.outlinedCardBorder().copy(
+                    brush = androidx.compose.ui.graphics.SolidColor(RoseRed.copy(alpha = 0.4f))
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (isResettingAccount) "Resetting Account..." else "Reset Account (Fresh Start)",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = RoseRed
+                )
+            }
+
             TextButton(
                 onClick = onSignOut,
+                enabled = !isResettingAccount,
                 modifier = Modifier.align(Alignment.End)
             ) {
                 Text("Sign Out", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = RoseRed)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResetAccountConfirmationDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 460.dp),
+            shape = RoundedCornerShape(28.dp),
+            color = CardWhite,
+            border = CardDefaults.outlinedCardBorder().copy(
+                brush = androidx.compose.ui.graphics.SolidColor(CardBorder)
+            )
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(shape = RoundedCornerShape(50), color = RoseRed.copy(alpha = 0.12f)) {
+                    Text(
+                        text = "FRESH START • ACCOUNT RESET",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = RoseRed,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+
+                Text(
+                    text = "Reset account for a fresh start?",
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = TextPrimary
+                )
+
+                Text(
+                    text = "Your Google account stays connected while SortMyPlate clears saved data so you can begin clean:",
+                    fontSize = 12.5.sp,
+                    color = TextSecondary,
+                    lineHeight = 18.sp
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = CreamSurface,
+                    border = CardDefaults.outlinedCardBorder().copy(
+                        brush = androidx.compose.ui.graphics.SolidColor(CardBorder)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "🩸 Deletes all Zone B encrypted blood panels & rotates a fresh subject token.",
+                            fontSize = 12.sp,
+                            color = TextSecondary,
+                            lineHeight = 17.sp
+                        )
+                        Text(
+                            text = "👥 Leaves joined household circles & deletes empty owned circles.",
+                            fontSize = 12.sp,
+                            color = TextSecondary,
+                            lineHeight = 17.sp
+                        )
+                        Text(
+                            text = "🍽️ Restores diet to Omnivore, cuisine to Any, clears allergies & daily meal quotas, and restarts welcome tour.",
+                            fontSize = 12.sp,
+                            color = TextSecondary,
+                            lineHeight = 17.sp
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancel", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = onConfirm,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = RoseRed,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text("Confirm Fresh Start", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         }
     }

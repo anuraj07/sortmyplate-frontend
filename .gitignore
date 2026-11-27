@@ -10,6 +10,8 @@ captures/
 .idea/
 *.iml
 .kotlin/
+kotlin-js-store/
+.kotlin-js-store/
 
 # iOS & Xcode
 iosApp/Pods/

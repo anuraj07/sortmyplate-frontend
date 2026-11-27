@@ -186,7 +186,8 @@ class SortMyPlateApi(
     suspend fun updateProfile(
         token: String,
         allergies: List<String>,
-        dietPreference: String
+        dietPreference: String,
+        preferredCuisine: String? = null
     ): Result<AuthResponse> {
         return runCatching {
             val response = client.put(resolveEndpoint("auth_profile")) {
@@ -195,9 +196,22 @@ class SortMyPlateApi(
                 setBody(
                     ProfileUpdateRequest(
                         allergies = allergies,
-                        dietPreference = dietPreference
+                        dietPreference = dietPreference,
+                        preferredCuisine = preferredCuisine
                     )
                 )
+            }
+            if (!response.status.isSuccess()) {
+                throw IllegalStateException(extractError(response))
+            }
+            response.body()
+        }
+    }
+
+    suspend fun resetAccount(token: String): Result<AuthResponse> {
+        return runCatching {
+            val response = client.post(resolveEndpoint("auth_reset")) {
+                header("Authorization", "Bearer $token")
             }
             if (!response.status.isSuccess()) {
                 throw IllegalStateException(extractError(response))
@@ -278,7 +292,7 @@ class SortMyPlateApi(
         }
     }
 
-    suspend fun leaveGroup(token: String, groupId: String): Result<Unit> {
+    suspend fun leaveGroup(token: String, groupId: String): Result<LeaveGroupResponse> {
         return runCatching {
             val response = client.post(resolveEndpoint("groups_leave", "group_id" to groupId)) {
                 header("Authorization", "Bearer $token")
@@ -286,6 +300,19 @@ class SortMyPlateApi(
             if (!response.status.isSuccess()) {
                 throw IllegalStateException(extractError(response))
             }
+            response.body()
+        }
+    }
+
+    suspend fun getMealQuota(token: String): Result<MealQuotaResponse> {
+        return runCatching {
+            val response = client.get(resolveEndpoint("meals_quota")) {
+                header("Authorization", "Bearer $token")
+            }
+            if (!response.status.isSuccess()) {
+                throw IllegalStateException(extractError(response))
+            }
+            response.body()
         }
     }
 
@@ -293,7 +320,8 @@ class SortMyPlateApi(
         token: String,
         groupId: String? = null,
         activeMemberIds: List<String>? = null,
-        mealSlot: String = "DINNER"
+        mealSlot: String = "DINNER",
+        cuisine: String? = null
     ): Result<NextMealResponse> {
         return runCatching {
             val response = client.post(resolveEndpoint("meals_next")) {
@@ -303,7 +331,8 @@ class SortMyPlateApi(
                     NextMealRequest(
                         groupId = groupId,
                         activeMemberIds = activeMemberIds,
-                        mealSlot = mealSlot
+                        mealSlot = mealSlot,
+                        cuisine = cuisine
                     )
                 )
             }

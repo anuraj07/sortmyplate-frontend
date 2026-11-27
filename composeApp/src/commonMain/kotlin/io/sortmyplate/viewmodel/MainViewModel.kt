@@ -49,11 +49,16 @@ data class BiomarkerPreset(
 val SUPPORTED_BIOMARKER_PRESETS = listOf(
     BiomarkerPreset("APOB", "1884-6", "Apolipoprotein B (ApoB)", "Lipid Panel", "mg/dL", 40.0, 90.0),
     BiomarkerPreset("LDL_C", "2089-1", "LDL Cholesterol", "Lipid Panel", "mg/dL", 0.0, 100.0),
+    BiomarkerPreset("HDL_C", "2085-9", "HDL Cholesterol", "Lipid Panel", "mg/dL", 40.0, 100.0),
+    BiomarkerPreset("TRIGLYCERIDES", "2571-8", "Triglycerides", "Lipid Panel", "mg/dL", 0.0, 150.0),
     BiomarkerPreset("HBA1C", "4548-4", "Hemoglobin A1c", "Glycemic Control", "%", 4.0, 5.6),
+    BiomarkerPreset("FASTING_GLUCOSE", "1558-6", "Fasting Glucose", "Glycemic Control", "mg/dL", 70.0, 99.0),
     BiomarkerPreset("FERRITIN", "24331-1", "Serum Ferritin", "Iron Status", "ng/mL", 30.0, 200.0),
     BiomarkerPreset("HS_CRP", "30934-4", "High-Sensitivity CRP", "Inflammation", "mg/L", 0.0, 1.0),
     BiomarkerPreset("VITAMIN_D3", "62292-8", "Vitamin D3 (25-OH)", "Micronutrients", "ng/mL", 30.0, 80.0),
-    BiomarkerPreset("FASTING_GLUCOSE", "1558-6", "Fasting Glucose", "Glycemic Control", "mg/dL", 70.0, 99.0)
+    BiomarkerPreset("VITAMIN_B12", "2132-9", "Vitamin B12", "Micronutrients", "pg/mL", 200.0, 900.0),
+    BiomarkerPreset("URIC_ACID", "3084-1", "Serum Uric Acid", "Renal & Metabolic", "mg/dL", 3.5, 7.0),
+    BiomarkerPreset("TSH", "3016-3", "Thyroid Stimulating Hormone (TSH)", "Thyroid", "mIU/L", 0.4, 4.5)
 )
 
 data class UiState(
@@ -72,15 +77,20 @@ data class UiState(
     val showGuideModal: Boolean = false,
     val selectedInsight: InsightPillar? = null,
     val biomarkers: BiomarkerPanelRecord? = null,
-    val group: GroupResponse? = null,
-    val activeMemberIds: Set<String> = emptySet(),
+    val groups: List<GroupResponse> = emptyList(),
+    val selectedTodayGroupId: String? = null,
+    val selectedCircleGroupId: String? = null,
+    val groupActiveMemberIds: Map<String, Set<String>> = emptyMap(),
+    val mealSlotQuotas: Map<String, SlotQuotaStatus> = defaultSlotQuotas(),
     val selectedMealSlot: String = "DINNER",
+    val selectedCuisine: String = "any",
     val isAuthLoading: Boolean = false,
     val isAwaitingGoogleBrowser: Boolean = false,
     val oauthSetupHint: String? = null,
     val isSavingBiomarker: Boolean = false,
     val isManagingGroup: Boolean = false,
     val isUpdatingProfile: Boolean = false,
+    val isResettingAccount: Boolean = false,
     val isLoadingMeal: Boolean = false,
     val currentMeal: NextMealResponse? = null,
     val statusMessage: String? = null,
@@ -179,7 +189,8 @@ class MainViewModel(
             state.copy(
                 isOnboardingVisible = false,
                 onboardingStep = 0,
-                completedOnboardingUserIds = updatedCompleted
+                completedOnboardingUserIds = updatedCompleted,
+                statusMessage = null
             )
         }
     }
@@ -435,9 +446,11 @@ class MainViewModel(
     private fun completeAuthenticatedSession(auth: AuthResponse) {
         oauthPollJob?.cancel()
         activeOAuthState = null
+        val savedCuisine = auth.preferredCuisine.ifBlank { "any" }.lowercase()
         _uiState.update {
             it.copy(
                 currentUser = auth,
+                selectedCuisine = savedCuisine,
                 isOnboardingVisible = !it.completedOnboardingUserIds.contains(auth.userId),
                 onboardingStep = 0,
                 activeSection = AppSection.TODAY,
@@ -450,6 +463,7 @@ class MainViewModel(
         }
         loadBiomarkers(auth.accessToken)
         loadGroups(auth.accessToken)
+        loadMealQuota(auth.accessToken)
     }
 
     fun signOut() {
@@ -458,35 +472,92 @@ class MainViewModel(
         _uiState.update { state ->
             state.copy(
                 currentUser = null,
+                selectedMealSlot = "DINNER",
+                selectedCuisine = "any",
                 isOnboardingVisible = false,
                 onboardingStep = 0,
                 activeSection = AppSection.TODAY,
                 biomarkers = null,
-                group = null,
-                activeMemberIds = emptySet(),
+                groups = emptyList(),
+                selectedTodayGroupId = null,
+                selectedCircleGroupId = null,
+                groupActiveMemberIds = emptyMap(),
+                mealSlotQuotas = defaultSlotQuotas(),
                 currentMeal = null,
                 selectedInsight = null,
                 isAwaitingGoogleBrowser = false,
+                isResettingAccount = false,
                 statusMessage = null,
                 errorMessage = null
             )
         }
     }
 
-    fun updateProfileSafeguards(allergiesRaw: String, dietPreference: String) {
+    fun resetAccount() {
+        val current = _uiState.value.currentUser ?: return
+        val token = current.accessToken
+        if (token.isBlank() || _uiState.value.isResettingAccount) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isResettingAccount = true, errorMessage = null, statusMessage = null) }
+            api.resetAccount(token).fold(
+                onSuccess = { freshAuth ->
+                    val resolvedToken = freshAuth.accessToken.ifBlank { token }
+                    val cleanAuth = freshAuth.copy(accessToken = resolvedToken)
+                    _uiState.update { state ->
+                        val updatedCompleted = state.completedOnboardingUserIds - cleanAuth.userId
+                        state.copy(
+                            isResettingAccount = false,
+                            currentUser = cleanAuth,
+                            completedOnboardingUserIds = updatedCompleted,
+                            isOnboardingVisible = true,
+                            onboardingStep = 0,
+                            activeSection = AppSection.TODAY,
+                            showGuideModal = false,
+                            selectedInsight = null,
+                            biomarkers = null,
+                            groups = emptyList(),
+                            selectedTodayGroupId = null,
+                            selectedCircleGroupId = null,
+                            groupActiveMemberIds = emptyMap(),
+                            mealSlotQuotas = defaultSlotQuotas(),
+                            selectedMealSlot = "DINNER",
+                            selectedCuisine = cleanAuth.preferredCuisine.ifBlank { "any" }.lowercase(),
+                            currentMeal = null,
+                            statusMessage = "Account reset complete — fresh PHI Vault token issued and all saved data cleared.",
+                            errorMessage = null
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update {
+                        it.copy(
+                            isResettingAccount = false,
+                            errorMessage = "Account reset failed: ${error.message}"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun updateProfileSafeguards(allergiesRaw: String, dietPreference: String, preferredCuisine: String) {
         val token = _uiState.value.currentUser?.accessToken ?: return
         val allergies = allergiesRaw.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        val normalizedCuisine = preferredCuisine.trim().lowercase().ifBlank { "any" }
 
         viewModelScope.launch {
             _uiState.update { it.copy(isUpdatingProfile = true, errorMessage = null, statusMessage = null) }
-            api.updateProfile(token, allergies, dietPreference).fold(
+            api.updateProfile(token, allergies, dietPreference, normalizedCuisine).fold(
                 onSuccess = { updated ->
                     val mergedUser = updated.copy(accessToken = token)
+                    val savedCuisine = mergedUser.preferredCuisine.ifBlank { normalizedCuisine }.lowercase()
                     _uiState.update {
                         it.copy(
                             currentUser = mergedUser,
+                            selectedCuisine = savedCuisine,
                             isUpdatingProfile = false,
-                            statusMessage = "Updated dietary safeguards & allergy exclusions."
+                            statusMessage = "Updated dietary safeguards, preferred cuisine & allergy exclusions."
                         )
                     }
                     loadGroups(token)
@@ -561,21 +632,44 @@ class MainViewModel(
         }
     }
 
+    private fun loadMealQuota(token: String) {
+        viewModelScope.launch {
+            api.getMealQuota(token).onSuccess { quota ->
+                _uiState.update { state ->
+                    state.copy(mealSlotQuotas = defaultSlotQuotas() + quota.slots)
+                }
+            }
+        }
+    }
+
     private fun loadGroups(token: String) {
         viewModelScope.launch {
             api.getMyGroups(token).onSuccess { groups ->
-                if (groups.isNotEmpty()) {
-                    val primaryGroup = groups.first()
-                    _uiState.update {
-                        it.copy(
-                            group = primaryGroup,
-                            activeMemberIds = primaryGroup.members.map { m -> m.id }.toSet()
-                        )
+                _uiState.update { state ->
+                    val validIds = groups.map { it.id }.toSet()
+                    val reconciledMembers = buildMap<String, Set<String>> {
+                        groups.forEach { group ->
+                            val memberIds = group.members.map { it.id }.toSet()
+                            val existing = state.groupActiveMemberIds[group.id]?.intersect(memberIds)
+                            val finalIds = if (existing == null || (group.isPlayable && existing.size < 2)) {
+                                memberIds
+                            } else {
+                                existing
+                            }
+                            put(group.id, finalIds)
+                        }
                     }
-                } else {
-                    _uiState.update {
-                        it.copy(group = null, activeMemberIds = emptySet())
-                    }
+                    val nextCircleId = state.selectedCircleGroupId
+                        ?.takeIf { validIds.contains(it) }
+                        ?: groups.firstOrNull()?.id
+                    val nextTodayId = state.selectedTodayGroupId
+                        ?.takeIf { id -> groups.firstOrNull { it.id == id }?.isPlayable == true }
+                    state.copy(
+                        groups = groups,
+                        selectedCircleGroupId = nextCircleId,
+                        selectedTodayGroupId = nextTodayId,
+                        groupActiveMemberIds = reconciledMembers
+                    )
                 }
             }
         }
@@ -592,14 +686,17 @@ class MainViewModel(
             _uiState.update { it.copy(isManagingGroup = true, errorMessage = null, statusMessage = null) }
             api.createGroup(token, name).fold(
                 onSuccess = { grp ->
-                    _uiState.update {
-                        it.copy(
+                    _uiState.update { state ->
+                        val updatedGroups = (state.groups.filterNot { it.id == grp.id } + grp)
+                        state.copy(
                             isManagingGroup = false,
-                            group = grp,
-                            activeMemberIds = grp.members.map { m -> m.id }.toSet(),
-                            statusMessage = "Created '${grp.name}' (Invite code: ${grp.inviteCode})."
+                            groups = updatedGroups,
+                            selectedCircleGroupId = grp.id,
+                            groupActiveMemberIds = state.groupActiveMemberIds + (grp.id to grp.members.map { m -> m.id }.toSet()),
+                            statusMessage = "Created '${grp.name}' (Invite code: ${grp.inviteCode}). Share this code with 1+ person to unlock group meals."
                         )
                     }
+                    loadGroups(token)
                 },
                 onFailure = { error ->
                     _uiState.update {
@@ -624,14 +721,18 @@ class MainViewModel(
             _uiState.update { it.copy(isManagingGroup = true, errorMessage = null, statusMessage = null) }
             api.joinGroup(token, inviteCode).fold(
                 onSuccess = { grp ->
-                    _uiState.update {
-                        it.copy(
+                    _uiState.update { state ->
+                        val updatedGroups = state.groups.filterNot { it.id == grp.id } + grp
+                        state.copy(
                             isManagingGroup = false,
-                            group = grp,
-                            activeMemberIds = grp.members.map { m -> m.id }.toSet(),
-                            statusMessage = "Joined '${grp.name}'."
+                            groups = updatedGroups,
+                            selectedCircleGroupId = grp.id,
+                            selectedTodayGroupId = if (grp.isPlayable) grp.id else state.selectedTodayGroupId,
+                            groupActiveMemberIds = state.groupActiveMemberIds + (grp.id to grp.members.map { m -> m.id }.toSet()),
+                            statusMessage = "Joined '${grp.name}' (${grp.members.size} members)."
                         )
                     }
+                    loadGroups(token)
                 },
                 onFailure = { error ->
                     _uiState.update {
@@ -645,15 +746,25 @@ class MainViewModel(
         }
     }
 
-    fun leaveGroup() {
+    fun leaveGroup(groupId: String) {
         val token = _uiState.value.currentUser?.accessToken ?: return
-        val groupId = _uiState.value.group?.id ?: return
+        if (groupId.isBlank()) return
 
         viewModelScope.launch {
             _uiState.update { it.copy(isManagingGroup = true, errorMessage = null, statusMessage = null) }
             api.leaveGroup(token, groupId).fold(
-                onSuccess = {
-                    _uiState.update { it.copy(isManagingGroup = false, statusMessage = "Left group. Switched to Solo Mode.") }
+                onSuccess = { resp ->
+                    _uiState.update { state ->
+                        val remaining = state.groups.filterNot { it.id == groupId }
+                        state.copy(
+                            isManagingGroup = false,
+                            groups = remaining,
+                            groupActiveMemberIds = state.groupActiveMemberIds - groupId,
+                            selectedTodayGroupId = if (state.selectedTodayGroupId == groupId) null else state.selectedTodayGroupId,
+                            selectedCircleGroupId = if (state.selectedCircleGroupId == groupId) remaining.firstOrNull()?.id else state.selectedCircleGroupId,
+                            statusMessage = resp.message
+                        )
+                    }
                     loadGroups(token)
                 },
                 onFailure = { error ->
@@ -668,42 +779,129 @@ class MainViewModel(
         }
     }
 
-    fun toggleMember(memberId: String) {
+    fun selectTodayDiningGroup(groupId: String?) {
         _uiState.update { state ->
-            val updated = if (state.activeMemberIds.contains(memberId)) {
-                state.activeMemberIds - memberId
+            if (groupId == null) {
+                state.copy(selectedTodayGroupId = null, errorMessage = null)
             } else {
-                state.activeMemberIds + memberId
+                val target = state.groups.firstOrNull { it.id == groupId }
+                when {
+                    target == null -> state.copy(selectedTodayGroupId = null)
+                    !target.isPlayable -> state.copy(
+                        errorMessage = "'${target.name}' has only 1 member — a person cannot be alone in a group. Share code ${target.inviteCode} in Circle or stay in Solo Mode."
+                    )
+                    else -> state.copy(selectedTodayGroupId = target.id, errorMessage = null)
+                }
             }
-            state.copy(activeMemberIds = updated)
+        }
+    }
+
+    fun selectCircleGroup(groupId: String) {
+        _uiState.update { state ->
+            if (state.groups.any { it.id == groupId }) {
+                state.copy(selectedCircleGroupId = groupId, errorMessage = null)
+            } else {
+                state
+            }
+        }
+    }
+
+    fun toggleGroupMember(groupId: String, memberId: String) {
+        _uiState.update { state ->
+            val group = state.groups.firstOrNull { it.id == groupId } ?: return@update state
+            val validIds = group.members.map { it.id }.toSet()
+            val current = (state.groupActiveMemberIds[groupId] ?: validIds).intersect(validIds)
+            val updated = if (current.contains(memberId)) {
+                val candidate = current - memberId
+                if (group.isPlayable && candidate.size < 2) {
+                    return@update state.copy(
+                        errorMessage = "A person cannot be alone in a group meal — keep at least 2 members selected or pick Solo Mode on Today."
+                    )
+                }
+                candidate
+            } else {
+                current + memberId
+            }
+            state.copy(
+                groupActiveMemberIds = state.groupActiveMemberIds + (groupId to updated),
+                errorMessage = null
+            )
         }
     }
 
     fun setMealSlot(slot: String) {
-        _uiState.update { it.copy(selectedMealSlot = slot) }
+        _uiState.update { it.copy(selectedMealSlot = slot, errorMessage = null) }
+    }
+
+    fun setCuisine(cuisine: String) {
+        val normalized = cuisine.trim().lowercase().ifBlank { "any" }
+        _uiState.update { it.copy(selectedCuisine = normalized) }
     }
 
     fun getNextMeal() {
         val state = _uiState.value
         val token = state.currentUser?.accessToken ?: return
+        val slotQuota = state.mealSlotQuotas[state.selectedMealSlot]
+        if (slotQuota != null && slotQuota.remaining <= 0) {
+            val label = state.selectedMealSlot.lowercase().replaceFirstChar { it.uppercase() }
+            _uiState.update {
+                it.copy(
+                    errorMessage = "Daily limit reached (3/3) for $label today. Pick another meal slot or come back tomorrow."
+                )
+            }
+            return
+        }
+
+        val activeGroup = state.groups.firstOrNull { it.id == state.selectedTodayGroupId }
+        val activeIds: List<String>? = if (activeGroup != null) {
+            if (!activeGroup.isPlayable) {
+                _uiState.update {
+                    it.copy(
+                        errorMessage = "'${activeGroup.name}' only has 1 member — invite 1+ person or switch to Solo Mode."
+                    )
+                }
+                return
+            }
+            val validIds = activeGroup.members.map { it.id }.toSet()
+            val selected = (state.groupActiveMemberIds[activeGroup.id] ?: validIds).intersect(validIds).toList()
+            if (selected.size < 2) {
+                _uiState.update {
+                    it.copy(
+                        errorMessage = "A person cannot be alone in a group meal. Select at least 2 members or choose Solo Mode."
+                    )
+                }
+                return
+            }
+            selected
+        } else {
+            null
+        }
 
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMeal = true, errorMessage = null) }
-            val activeIds = if (state.group != null && state.activeMemberIds.isNotEmpty()) {
-                state.activeMemberIds.toList()
-            } else {
-                null
-            }
             val res = api.getNextMeal(
                 token = token,
-                groupId = if (activeIds != null) state.group?.id else null,
+                groupId = activeGroup?.id,
                 activeMemberIds = activeIds,
-                mealSlot = state.selectedMealSlot
+                mealSlot = state.selectedMealSlot,
+                cuisine = state.selectedCuisine
             )
 
             res.fold(
                 onSuccess = { meal ->
-                    _uiState.update { it.copy(isLoadingMeal = false, currentMeal = meal) }
+                    val savedCuisine = meal.preferredCuisine.ifBlank { state.selectedCuisine }.lowercase()
+                    _uiState.update { cur ->
+                        cur.copy(
+                            isLoadingMeal = false,
+                            currentMeal = meal,
+                            selectedCuisine = savedCuisine,
+                            mealSlotQuotas = meal.slotQuotas?.let { defaultSlotQuotas() + it } ?: cur.mealSlotQuotas,
+                            currentUser = cur.currentUser?.copy(preferredCuisine = savedCuisine)
+                        )
+                    }
+                    if (meal.slotQuotas == null) {
+                        loadMealQuota(token)
+                    }
                 },
                 onFailure = { error ->
                     _uiState.update {
@@ -712,6 +910,7 @@ class MainViewModel(
                             errorMessage = "Failed to recommend meal: ${error.message}"
                         )
                     }
+                    loadMealQuota(token)
                 }
             )
         }
